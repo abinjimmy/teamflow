@@ -1,0 +1,136 @@
+@media (max-width: 980px) {
+  .app-shell {
+    grid-template-columns: 210px minmax(0, 1fr);
+  }
+
+  .summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .member-form {
+    grid-template-columns: 1fr;
+  }
+
+  .member-form label {
+    grid-row: auto;
+  }
+}
+
+@media (max-width: 720px) {
+  .app-shell {
+    display: block;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(280px, 82vw);
+    transform: translateX(-100%);
+    transition: transform 180ms ease;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .menu-button {
+    display: inline-block;
+  }
+
+  .topbar {
+    height: 68px;
+    padding: 0 var(--space-4);
+  }
+
+  .topbar-context {
+    display: none;
+  }
+
+  .profile-copy {
+    display: none;
+  }
+
+  .profile-button {
+    width: 48px;
+    padding: 5px;
+  }
+
+  .topbar-panel {
+    top: 58px;
+    right: var(--space-4);
+  }
+
+  .main-content {
+    padding: var(--space-4);
+  }
+
+  .summary-grid,
+  .dashboard-lists {
+    grid-template-columns: 1fr;
+  }
+
+  .member-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .member-controls input,
+  .member-controls select,
+  .member-controls .primary-button {
+    width: 100%;
+  }
+
+  .member-row-header {
+    display: none;
+  }
+
+  .member-row {
+    grid-template-columns: 1fr;
+    gap: var(--space-2);
+    padding: var(--space-4);
+  }
+
+  .member-row > span::before {
+    display: block;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+  }
+
+  .member-name::before {
+    content: "Name";
+  }
+
+  .member-email::before {
+    content: "Email";
+  }
+
+  .member-role::before {
+    content: "Role";
+  }
+
+  .member-actions {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar-actions {
+    gap: var(--space-2);
+  }
+
+  .main-content {
+    padding: var(--space-3);
+  }
+
+  .summary-card,
+  .list-card {
+    padding: var(--space-4);
+  }
+
+  .record-row {
+    align-items: flex-start;
+  }
+}
