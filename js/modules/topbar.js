@@ -16,32 +16,10 @@ export function initTopbar(data) {
   const profileButton = document.querySelector("#profile-button");
   const notificationPanel = document.querySelector("#notification-panel");
   const profilePanel = document.querySelector("#profile-panel");
-
-  const notificationHeader = panelHeader("Notifications");
-  const notificationList = el("ul", "panel-list");
-  const notifications = (data.notifications || [])
-    .map(normalizeNotification)
-    .filter(Boolean);
-
-  if (!notifications.length) {
-    notificationList.append(el("li", "", "No notifications"));
-  } else {
-    notifications.forEach((notification) => {
-      notificationList.append(el("li", "", notification.message));
-    });
-  }
-  replaceChildren(notificationPanel, notificationHeader.header, notificationList);
-
-  const profileHeader = panelHeader("Profile");
-  const profileCard = el("ul", "panel-list");
-  profileCard.append(el("li", "", data.profile.name));
-  profileCard.append(el("li", "", data.profile.roleLabel));
-  replaceChildren(profilePanel, profileHeader.header, profileCard);
-
-  document.querySelector("#profile-name").textContent = data.profile.name;
-  document.querySelector("#profile-role").textContent = data.profile.roleLabel;
-  document.querySelector("#profile-avatar").textContent =
-    data.profile.name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+  let onLogout = null;
+  const logoutFeedback = el("div", "topbar-feedback");
+  logoutFeedback.setAttribute("role", "alert");
+  logoutFeedback.hidden = true;
 
   function closeAll() {
     notificationPanel.hidden = true;
@@ -57,8 +35,53 @@ export function initTopbar(data) {
     button.setAttribute("aria-expanded", String(willOpen));
   }
 
+  function update(profileData, options = {}) {
+    const notifications = (profileData.notifications || [])
+      .map(normalizeNotification)
+      .filter(Boolean);
+    const notificationHeader = panelHeader("Notifications");
+    const notificationList = el("ul", "panel-list");
+    if (!notifications.length) {
+      notificationList.append(el("li", "", "No notifications"));
+    } else {
+      notifications.forEach((notification) => {
+        notificationList.append(el("li", "", notification.message));
+      });
+    }
+    replaceChildren(notificationPanel, notificationHeader.header, notificationList);
+
+    const name = profileData.profile?.name || "TeamFlow user";
+    const roleLabel = profileData.profile?.roleLabel || "Team Member";
+    const profileHeader = panelHeader("Profile");
+    const profileCard = el("ul", "panel-list");
+    profileCard.append(el("li", "", name), el("li", "", roleLabel));
+    const logout = el("button", "secondary-button logout-button", "Log out");
+    logout.type = "button";
+    logout.dataset.action = "logout";
+    logoutFeedback.hidden = true;
+    replaceChildren(profilePanel, profileHeader.header, profileCard, logoutFeedback, logout);
+
+    document.querySelector("#profile-name").textContent = name;
+    document.querySelector("#profile-role").textContent = roleLabel;
+    document.querySelector("#profile-avatar").textContent =
+      name.split(/\s+/).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
+    profileHeader.close.addEventListener("click", closeAll);
+    notificationHeader.close.addEventListener("click", closeAll);
+    onLogout = options.onLogout || null;
+  }
+
   notificationButton.addEventListener("click", () => toggle(notificationPanel, notificationButton));
   profileButton.addEventListener("click", () => toggle(profilePanel, profileButton));
-  notificationHeader.close.addEventListener("click", closeAll);
-  profileHeader.close.addEventListener("click", closeAll);
+  profilePanel.addEventListener("click", (event) => {
+    if (!event.target.closest("[data-action='logout']") || !onLogout) return;
+    const result = onLogout();
+    if (result && !result.ok) {
+      logoutFeedback.textContent = result.error || "Log out could not be completed.";
+      logoutFeedback.className = "member-message error topbar-feedback";
+      logoutFeedback.hidden = false;
+    }
+  });
+
+  update(data);
+  return { update, closeAll };
 }

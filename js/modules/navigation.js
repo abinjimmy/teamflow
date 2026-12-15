@@ -1,12 +1,51 @@
 import { destinations } from "../data/sample-data.js";
+import { canAccessDestination } from "./auth-domain.js";
 import { el, replaceChildren } from "../utils/render.js";
 
-export function initNavigation(container, onDestinationChange) {
+const DESTINATION_TITLES = {
+  dashboard: "Dashboard",
+  projects: "Projects",
+  tasks: "Tasks",
+  "team-members": "Team Members",
+  reports: "Reports",
+  settings: "Settings"
+};
+
+export function authorizeDestination(principal, destination) {
+  if (!principal) {
+    return { allowed: false, message: "Please sign in to access TeamFlow pages." };
+  }
+  if (!destinations.includes(destination)) {
+    return { allowed: false, message: "This destination is not available." };
+  }
+  if (!canAccessDestination(principal, destination)) {
+    return {
+      allowed: false,
+      message: `Your role does not have access to ${DESTINATION_TITLES[destination]}.`
+    };
+  }
+  return { allowed: true };
+}
+
+export function initNavigation(container, onDestinationChange, access = {}) {
   const buttons = [...container.querySelectorAll("[data-destination]")];
   const validDestinations = new Set(destinations);
 
+  function updateAccess(principal) {
+    buttons.forEach((button) => {
+      button.hidden = !authorizeDestination(principal, button.dataset.destination).allowed;
+    });
+  }
+
   function select(destination) {
     if (!validDestinations.has(destination)) return;
+    if (access.getPrincipal) {
+      const authorization = authorizeDestination(access.getPrincipal(), destination);
+      if (!authorization.allowed) {
+        access.onDenied?.(authorization.message);
+        return;
+      }
+    }
     buttons.forEach((button) => {
       const active = button.dataset.destination === destination;
       button.classList.toggle("active", active);
@@ -23,7 +62,7 @@ export function initNavigation(container, onDestinationChange) {
     button.addEventListener("click", () => select(button.dataset.destination));
   });
 
-  return { select };
+  return { select, updateAccess };
 }
 
 export function renderPlaceholder(container, destination) {

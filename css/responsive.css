@@ -10,6 +10,15 @@
   .member-form {
     grid-template-columns: 1fr;
   }
+  .project-form {
+    grid-template-columns: 1fr;
+  }
+  .task-form {
+    grid-template-columns: 1fr;
+  }
+  .task-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 
   .member-form label {
     grid-row: auto;
@@ -76,6 +85,10 @@
     align-items: stretch;
     flex-direction: column;
   }
+  .task-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
 
   .member-controls input,
   .member-controls select,
@@ -114,6 +127,30 @@
   .member-actions {
     justify-content: flex-start;
   }
+
+  .project-row {
+    grid-template-columns: 1fr;
+  }
+
+  .task-row {
+    grid-template-columns: 1fr;
+    align-items: stretch;
+  }
+
+  .task-row > span::before {
+    display: block;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+    content: attr(data-label);
+  }
+
+  .task-overdue-label {
+    margin: var(--space-2) 0 0;
+  }
+
+  .task-row .task-actions {
+    justify-content: flex-start;
+  }
 }
 
 @media (max-width: 420px) {
@@ -132,5 +169,13 @@
 
   .record-row {
     align-items: flex-start;
+  }
+
+  .auth-root {
+    padding: var(--space-3);
+  }
+
+  .auth-card {
+    padding: var(--space-4);
   }
 }

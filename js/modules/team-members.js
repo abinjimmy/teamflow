@@ -1,13 +1,25 @@
 import { el, replaceChildren } from "../utils/render.js";
-import { loadArray, saveArray } from "../services/storage.js";
+import { loadArray } from "../services/storage.js";
 import {
   MEMBER_ROLES,
   filterMembers,
   normalizeMember,
   validateMember
 } from "./team-member-domain.js";
-
-const STORAGE_KEY = "teamflow.team-members";
+import {
+  canAccessDestination,
+  filterMembersForPrincipal
+} from "./auth-domain.js";
+import {
+  addMember,
+  deleteMemberWithAccount,
+  MEMBER_STORAGE_KEY,
+  saveMemberWithAccount
+} from "../services/team-member-storage.js";
+import {
+  PROJECT_STORAGE_KEY,
+  normalizeProject
+} from "./project-domain.js";
 
 function createId() {
   return globalThis.crypto?.randomUUID?.() ||
@@ -20,8 +32,18 @@ function message(text, tone) {
   return node;
 }
 
-export function renderTeamMembers(container) {
-  const loaded = loadArray(window.localStorage, STORAGE_KEY);
+export function renderTeamMembers(container, initialPrincipal, options = {}) {
+  const getCurrentPrincipal = () => options.getCurrentPrincipal
+    ? options.getCurrentPrincipal()
+    : initialPrincipal;
+  const principal = getCurrentPrincipal();
+  if (!principal || !canAccessDestination(principal, "team-members")) {
+    const denied = message("Your role does not have access to team members.", "error");
+    replaceChildren(container, denied);
+    return;
+  }
+  const isAdmin = principal.account.role === "Admin";
+  const loaded = loadArray(window.localStorage, MEMBER_STORAGE_KEY);
   let members = [];
   let loadWarning = "";
   if (loaded.ok) {
@@ -32,12 +54,19 @@ export function renderTeamMembers(container) {
   } else {
     loadWarning = loaded.error;
   }
+  const projectsLoaded = loadArray(window.localStorage, PROJECT_STORAGE_KEY);
+  const projects = projectsLoaded.ok
+    ? projectsLoaded.value.map((project) => normalizeProject(project, members)).filter(Boolean)
+    : [];
+  if (!projectsLoaded.ok) loadWarning = loadWarning || projectsLoaded.error;
 
   const view = el("section", "member-view");
   const heading = el("div", "page-heading");
   const headingCopy = el("div");
   headingCopy.append(el("h1", "", "Team Members"));
-  headingCopy.append(el("p", "", "Manage team member details and roles."));
+  headingCopy.append(el("p", "", isAdmin
+    ? "Manage team member details and roles."
+    : "Read-only details for members associated with your projects."));
   heading.append(headingCopy);
 
   let editingId = null;
@@ -64,6 +93,7 @@ export function renderTeamMembers(container) {
 
   const addButton = el("button", "primary-button", "Add Member");
   addButton.type = "button";
+  addButton.hidden = !isAdmin;
   controls.append(search, roleSelect, addButton);
 
   const listRegion = el("div", "member-list-region");
@@ -155,20 +185,45 @@ export function renderTeamMembers(container) {
         return;
       }
 
-      const next = editingId
-        ? members.map((item) => item.id === editingId ? result.value : item)
-        : [...members, result.value];
       const wasEditing = Boolean(editingId);
-      const saved = saveArray(window.localStorage, STORAGE_KEY, next);
+      const currentPrincipal = getCurrentPrincipal();
+      if (!currentPrincipal || currentPrincipal.account.role !== "Admin") {
+        setFeedback("Only an Admin can manage team member records.", "error");
+        return;
+      }
+      const saved = wasEditing
+        ? saveMemberWithAccount(window.localStorage, result.value, currentPrincipal)
+        : addMember(window.localStorage, result.value, currentPrincipal);
       if (!saved.ok) {
+        if (saved.errors) {
+          [
+            [nameInput, saved.errors.name],
+            [emailInput, saved.errors.email],
+            [roleInput, saved.errors.role]
+          ].forEach(([input, error]) => {
+            if (error) {
+              input.insertAdjacentElement("beforebegin",
+                el("span", "field-error", error));
+              input.setAttribute("aria-invalid", "true");
+            }
+          });
+        }
         setFeedback(saved.error, "error");
         return;
       }
-
-      members = next;
+      members = wasEditing
+        ? members.map((item) => item.id === result.value.id ? saved.member : item)
+        : [...members, saved.member];
       editingId = null;
       formCard.hidden = true;
       formCard.replaceChildren();
+      if (saved.account?.id === currentPrincipal.account.id) {
+        options.onPrincipalChanged?.({
+          account: saved.account,
+          member: saved.member
+        });
+        return;
+      }
       setFeedback(wasEditing ? "Member updated successfully." : "Member added successfully.", "success");
     });
 
@@ -191,16 +246,32 @@ export function renderTeamMembers(container) {
     deleteCard.append(actions);
 
     confirm.addEventListener("click", () => {
-      const next = members.filter((item) => item.id !== member.id);
-      const saved = saveArray(window.localStorage, STORAGE_KEY, next);
-      if (!saved.ok) {
-        setFeedback(saved.error, "error");
-        deleteCard.hidden = true;
+      const currentPrincipal = getCurrentPrincipal();
+      if (!currentPrincipal || currentPrincipal.account.role !== "Admin") {
+        setFeedback("Only an Admin can delete team members.", "error");
         return;
       }
-      members = next;
+      const result = deleteMemberWithAccount(
+        window.localStorage,
+        member.id,
+        currentPrincipal
+      );
+      if (!result.ok) {
+        setFeedback(result.error, "error");
+        return;
+      }
+      if (result.invalidatedAccountId === currentPrincipal.account.id) {
+        options.onSessionInvalidated?.();
+        return;
+      }
+      members = members.filter((item) => item.id !== member.id);
       deleteCard.hidden = true;
-      setFeedback("Member deleted successfully.", "success");
+      setFeedback(
+        result.clearedAssignees
+          ? `Member deleted successfully. Cleared ${result.clearedAssignees} task assignment(s).`
+          : "Member deleted successfully.",
+        "success"
+      );
     });
     cancel.addEventListener("click", () => {
       deleteCard.hidden = true;
@@ -209,11 +280,16 @@ export function renderTeamMembers(container) {
   }
 
   function renderList() {
-    const visible = filterMembers(members, searchText, roleFilter);
-    if (!members.length) {
+    const currentPrincipal = getCurrentPrincipal();
+    if (!currentPrincipal) return;
+    const scopedMembers = filterMembersForPrincipal(currentPrincipal, members, projects);
+    const visible = filterMembers(scopedMembers, searchText, roleFilter);
+    if (!scopedMembers.length) {
       const empty = el("div", "empty-state");
-      empty.append(el("strong", "", "No team members yet"));
-      empty.append(el("p", "", "Add the first member to build your team."));
+      empty.append(el("strong", "", isAdmin ? "No team members yet" : "No associated team members"));
+      empty.append(el("p", "", isAdmin
+        ? "Add the first member to build your team."
+        : "Team members on your projects will appear here."));
       replaceChildren(listRegion, empty);
       return;
     }
@@ -223,28 +299,44 @@ export function renderTeamMembers(container) {
     }
 
     const list = el("div", "member-table");
-    const header = el("div", "member-row member-row-header");
-    header.append(el("strong", "", "Name"), el("strong", "", "Email"),
-      el("strong", "", "Role"), el("strong", "", "Actions"));
-    list.append(header);
+    if (isAdmin) {
+      const header = el("div", "member-row member-row-header");
+      header.append(el("strong", "", "Name"), el("strong", "", "Email"),
+        el("strong", "", "Role"), el("strong", "", "Actions"));
+      list.append(header);
+    }
 
     visible.forEach((member) => {
-      const row = el("div", "member-row");
+      const row = el("div", `member-row${isAdmin ? "" : " member-row-readonly"}`);
       row.append(el("span", "member-name", member.name),
         el("span", "member-email", member.email),
         el("span", "member-role", member.role));
-      const actions = el("div", "member-actions");
-      const edit = el("button", "secondary-button", "Edit");
-      edit.type = "button";
-      edit.addEventListener("click", () => {
-        editingId = member.id;
-        renderForm(member);
-      });
-      const remove = el("button", "danger-text-button", "Delete");
-      remove.type = "button";
-      remove.addEventListener("click", () => confirmDelete(member));
-      actions.append(edit, remove);
-      row.append(actions);
+      if (isAdmin) {
+        const actions = el("div", "member-actions");
+        const edit = el("button", "secondary-button", "Edit");
+        edit.type = "button";
+        edit.addEventListener("click", () => {
+          const currentPrincipal = getCurrentPrincipal();
+          if (!currentPrincipal || currentPrincipal.account.role !== "Admin") {
+            setFeedback("Only an Admin can edit team members.", "error");
+            return;
+          }
+          editingId = member.id;
+          renderForm(member);
+        });
+        const remove = el("button", "danger-text-button", "Delete");
+        remove.type = "button";
+        remove.addEventListener("click", () => {
+          const currentPrincipal = getCurrentPrincipal();
+          if (!currentPrincipal || currentPrincipal.account.role !== "Admin") {
+            setFeedback("Only an Admin can delete team members.", "error");
+            return;
+          }
+          confirmDelete(member);
+        });
+        actions.append(edit, remove);
+        row.append(actions);
+      }
       list.append(row);
     });
     replaceChildren(listRegion, list);
@@ -266,6 +358,11 @@ export function renderTeamMembers(container) {
     renderList();
   });
   addButton.addEventListener("click", () => {
+    const currentPrincipal = getCurrentPrincipal();
+    if (!currentPrincipal || currentPrincipal.account.role !== "Admin") {
+      setFeedback("Only an Admin can add team members.", "error");
+      return;
+    }
     editingId = null;
     renderForm();
   });
